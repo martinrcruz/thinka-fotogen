@@ -1,0 +1,131 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Thinka Fotos - Importar Catálogo">
+	<div class="max-w-3xl mx-auto">
+		<div class="text-center mb-12">
+			<h1 class="text-4xl font-extrabold mb-4 tracking-tight">Enriquece tu Catálogo con IA</h1>
+			<p class="text-slate-400 text-lg">Sube tu archivo .csv o .xlsx y deja que la IA asigne imágenes automáticamente a cada producto.</p>
+		</div>
+
+		<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl relative overflow-hidden group">
+			<div class="absolute inset-0 bg-blue-600/5 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+			
+			<form id="upload-form" class="relative">
+				<div id="drop-zone" class="border-2 border-dashed border-slate-700 rounded-xl p-12 text-center hover:border-blue-500 transition-all cursor-pointer bg-slate-800/30">
+					<div class="mb-4 flex justify-center">
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-slate-500 group-hover:text-blue-500 transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+						</svg>
+					</div>
+					<p class="text-slate-300 font-medium mb-1">Arrastra tu archivo aquí</p>
+					<p class="text-slate-500 text-sm">O haz clic para seleccionar (CSV o XLSX)</p>
+					<input type="file" id="file-input" class="hidden" accept=".csv,.xlsx" />
+				</div>
+
+				<div id="file-info" class="mt-6 hidden">
+					<div class="flex items-center gap-3 bg-slate-800 p-3 rounded-lg border border-slate-700">
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+						</svg>
+						<span id="filename-display" class="text-sm font-medium"></span>
+					</div>
+					<button type="submit" id="submit-btn" class="w-full mt-6 bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-xl transition-all shadow-lg shadow-blue-900/20 active:scale-[0.98]">
+						Comenzar Importación
+					</button>
+				</div>
+			</form>
+		</div>
+
+		<div class="mt-12 grid grid-cols-1 md:grid-cols-3 gap-6">
+			<div class="p-6 bg-slate-900/50 border border-slate-800 rounded-xl">
+				<div class="text-blue-500 mb-3 font-bold">1. Sube</div>
+				<p class="text-sm text-slate-400">Importa tu listado de productos desde Excel o CSV.</p>
+			</div>
+			<div class="p-6 bg-slate-900/50 border border-slate-800 rounded-xl">
+				<div class="text-blue-500 mb-3 font-bold">2. Procesa</div>
+				<p class="text-sm text-slate-400">Nuestra IA busca las mejores imágenes de forma eficiente.</p>
+			</div>
+			<div class="p-6 bg-slate-900/50 border border-slate-800 rounded-xl">
+				<div class="text-blue-500 mb-3 font-bold">3. Exporta</div>
+				<p class="text-sm text-slate-400">Descarga tu catálogo enriquecido con imágenes en Base64.</p>
+			</div>
+		</div>
+	</div>
+
+	<script>
+		const dropZone = document.getElementById('drop-zone');
+		const fileInput = document.getElementById('file-input');
+		const fileInfo = document.getElementById('file-info');
+		const filenameDisplay = document.getElementById('filename-display');
+		const uploadForm = document.getElementById('upload-form');
+		const submitBtn = document.getElementById('submit-btn');
+
+		dropZone.addEventListener('click', () => fileInput.click());
+
+		dropZone.addEventListener('dragover', (e) => {
+			e.preventDefault();
+			dropZone.classList.add('border-blue-500', 'bg-blue-600/5');
+		});
+
+		dropZone.addEventListener('dragleave', () => {
+			dropZone.classList.remove('border-blue-500', 'bg-blue-600/5');
+		});
+
+		dropZone.addEventListener('drop', (e) => {
+			e.preventDefault();
+			dropZone.classList.remove('border-blue-500', 'bg-blue-600/5');
+			if (e.dataTransfer.files.length) {
+				handleFileSelection(e.dataTransfer.files[0]);
+			}
+		});
+
+		fileInput.addEventListener('change', (e) => {
+			if (e.target.files.length) {
+				handleFileSelection(e.target.files[0]);
+			}
+		});
+
+		function handleFileSelection(file) {
+			filenameDisplay.textContent = file.name;
+			fileInfo.classList.remove('hidden');
+			// Store file in fileInput if it came from drop
+			const dataTransfer = new DataTransfer();
+			dataTransfer.items.add(file);
+			fileInput.files = dataTransfer.files;
+		}
+
+		uploadForm.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const file = fileInput.files[0];
+			if (!file) return;
+
+			submitBtn.disabled = true;
+			submitBtn.textContent = 'Subiendo...';
+
+			const formData = new FormData();
+			formData.append('file', file);
+
+			try {
+				const response = await fetch('/api/upload', {
+					method: 'POST',
+					body: formData
+				});
+				const result = await response.json();
+				
+				if (response.ok) {
+					window.location.href = '/dashboard';
+				} else {
+					alert('Error: ' + result.error);
+					submitBtn.disabled = false;
+					submitBtn.textContent = 'Comenzar Importación';
+				}
+			} catch (error) {
+				alert('Ocurrió un error inesperado');
+				submitBtn.disabled = false;
+				submitBtn.textContent = 'Comenzar Importación';
+			}
+		});
+	</script>
+</Layout>

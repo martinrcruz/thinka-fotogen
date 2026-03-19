@@ -1,0 +1,343 @@
+---
+import Layout from '../layouts/Layout.astro';
+import pool from '../lib/db';
+
+const url = new URL(Astro.request.url);
+const page = parseInt(url.searchParams.get('page') || '1');
+const limit = 50;
+const offset = (page - 1) * limit;
+
+// Fetch products with pagination
+const { rows: products } = await pool.query(
+  'SELECT * FROM products ORDER BY id DESC LIMIT $1 OFFSET $2',
+  [limit, offset]
+);
+
+// Fetch total count for pagination
+const { rows: countResult } = await pool.query('SELECT count(*) as total FROM products');
+const totalProducts = parseInt(countResult[0].total);
+const totalPages = Math.ceil(totalProducts / limit);
+
+// Fetch stats
+const { rows: stats } = await pool.query('SELECT status, count(*) as count FROM products GROUP BY status');
+const statCounts = stats.reduce((acc, curr) => {
+  acc[curr.status] = parseInt(curr.count);
+  return acc;
+}, { pending: 0, completed: 0, error_no_url: 0, error_downloading: 0 });
+
+const totalPending = (statCounts.pending || 0) + (statCounts.error_no_url || 0) + (statCounts.error_downloading || 0);
+---
+
+<Layout title="Dashboard - Thinka Fotos">
+	<div class="flex flex-col gap-8">
+		<div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+			<div>
+				<h1 class="text-3xl font-bold">Panel de Control</h1>
+				<p class="text-slate-400">Gestiona y procesa tu catálogo masivamente.</p>
+			</div>
+			<div class="flex gap-3">
+				<button id="process-global" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-6 rounded-xl transition-all shadow-lg shadow-indigo-900/40 active:scale-95 flex items-center gap-2">
+					<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+						<path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd" />
+					</svg>
+					Procesar TODO ({totalPending})
+				</button>
+				<a href="/api/export" class="bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 px-6 rounded-xl border border-slate-700 transition-all flex items-center gap-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" />
+                    </svg>
+					Exportar
+				</a>
+			</div>
+		</div>
+
+		<!-- Stats Grid -->
+		<div class="grid grid-cols-1 md:grid-cols-4 gap-6">
+			<div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-sm">
+				<div class="text-slate-500 text-xs font-bold uppercase tracking-widest">Total Productos</div>
+				<div class="text-3xl font-black mt-1 text-white">{totalProducts}</div>
+			</div>
+			<div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-sm border-l-yellow-600/50 border-l-4">
+				<div class="text-yellow-500/80 text-xs font-bold uppercase tracking-widest">Pendientes</div>
+				<div class="text-3xl font-black mt-1 text-yellow-500">{statCounts.pending || 0}</div>
+			</div>
+			<div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-sm border-l-green-600/50 border-l-4">
+				<div class="text-green-500/80 text-xs font-bold uppercase tracking-widest">Completados</div>
+				<div class="text-3xl font-black mt-1 text-green-500">{statCounts.completed || 0}</div>
+			</div>
+			<div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-sm border-l-red-600/50 border-l-4">
+				<div class="text-red-500/80 text-xs font-bold uppercase tracking-widest">Errores</div>
+				<div class="text-3xl font-black mt-1 text-red-500">{(statCounts.error_no_url || 0) + (statCounts.error_downloading || 0)}</div>
+			</div>
+		</div>
+
+		<!-- Selection Toolbar (Floating) -->
+		<div id="selection-toolbar" class="fixed bottom-8 left-1/2 -translate-x-1/2 bg-blue-600 text-white px-6 py-4 rounded-2xl shadow-2xl z-50 flex items-center gap-6 transition-all duration-300 translate-y-32 opacity-0 pointer-events-none">
+			<span class="font-bold whitespace-nowrap"><span id="selection-count">0</span> seleccionados</span>
+			<div class="h-6 w-px bg-blue-400"></div>
+			<button id="process-selected" class="bg-white text-blue-600 px-4 py-1.5 rounded-lg font-bold text-sm hover:bg-blue-50 transition-colors active:scale-95">
+				Procesar Selección
+			</button>
+			<button id="clear-selection" class="text-blue-100 text-sm hover:text-white transition-colors underline">
+				Cancelar
+			</button>
+		</div>
+
+		<!-- Products Table -->
+		<div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+			<div class="overflow-x-auto">
+				<table class="w-full text-left border-collapse min-w-[1200px]">
+					<thead>
+						<tr class="bg-slate-800/50">
+							<th class="px-4 py-4 w-10 text-center">
+								<input type="checkbox" id="select-all" class="w-4 h-4 rounded border-slate-700 bg-slate-800 text-blue-600 focus:ring-blue-500 focus:ring-offset-slate-900" />
+							</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">Imagen</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">Info Principal</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">Precio</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">Modelos/Grupo</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest">IA Búsqueda</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest text-center">Estado</th>
+							<th class="px-4 py-4 text-xs font-bold text-slate-400 uppercase tracking-widest text-right">Acción</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-800">
+						{products.map((p) => (
+							<tr class="hover:bg-slate-800/30 transition-colors group">
+								<td class="px-4 py-4 text-center">
+									<input type="checkbox" data-id={p.id} class="row-checkbox w-4 h-4 rounded border-slate-700 bg-slate-800 text-blue-600 focus:ring-blue-500 focus:ring-offset-slate-900" />
+								</td>
+								<td class="px-4 py-4">
+									{p.image_base64 ? (
+										<img src={p.image_base64} alt={p.descripcion} class="w-16 h-16 object-cover rounded-xl border border-slate-700 shadow-sm" />
+									) : (
+										<div class="w-16 h-16 bg-slate-800 rounded-xl flex items-center justify-center text-slate-600 border border-slate-700">
+											<svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+											</svg>
+										</div>
+									)}
+								</td>
+								<td class="px-4 py-4">
+									<div class="max-w-[300px]">
+										<div class="font-bold text-slate-100 line-clamp-2 leading-tight mb-1" title={p.descripcion}>{p.descripcion}</div>
+										<div class="flex gap-2 items-center">
+											<span class="text-[10px] bg-slate-800 px-1.5 py-0.5 rounded text-slate-400 border border-slate-700 font-mono tracking-tighter">#{p.codigo}</span>
+											<span class="text-[10px] bg-indigo-900/30 px-1.5 py-0.5 rounded text-indigo-300 border border-indigo-800/30 font-bold uppercase">{p.brand || 'No Marca'}</span>
+										</div>
+									</div>
+								</td>
+								<td class="px-4 py-4 text-sm font-black text-slate-300">
+									${p.precio || '0.00'}
+								</td>
+								<td class="px-4 py-4">
+									<div class="max-w-[200px] text-xs space-y-1">
+										<p class="text-slate-400 truncate"><span class="text-slate-600 font-bold">M:</span> {p.modelos || '-'}</p>
+										<p class="text-slate-400 truncate"><span class="text-slate-600 font-bold">G:</span> {p.grupo_foto || '-'}</p>
+									</div>
+								</td>
+								<td class="px-4 py-4">
+									<div class="max-w-[250px] text-xs space-y-1">
+										<p class="text-slate-500 italic line-clamp-1">"{p.busqueda_recomendada || '-'}"</p>
+										<div class="flex gap-2">
+											{p.google_imagenes && (
+												<a href={p.google_imagenes} target="_blank" class="text-[9px] font-bold text-blue-400 hover:text-blue-300 flex items-center gap-1 uppercase tracking-wider">
+													Google
+												</a>
+											)}
+											{p.google_imagenes_sitio && (
+												<a href={p.google_imagenes_sitio} target="_blank" class="text-[9px] font-bold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 uppercase tracking-wider">
+													Recurso
+												</a>
+											)}
+										</div>
+									</div>
+								</td>
+								<td class="px-4 py-4 text-center">
+									<span class={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase border-2 ${
+										p.status === 'completed' ? 'bg-green-600/10 text-green-400 border-green-600/20' : 
+										p.status === 'pending' ? 'bg-yellow-600/10 text-yellow-400 border-yellow-600/20' : 
+										'bg-red-600/10 text-red-400 border-red-600/20'
+									}`}>
+										{p.status}
+									</span>
+								</td>
+								<td class="px-4 py-4 text-right">
+									<button data-id={p.id} class="process-single bg-slate-800 hover:bg-slate-700 text-blue-400 rounded-lg p-2.5 transition-all active:scale-90" title="Procesar individualmente">
+										<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+											<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+										</svg>
+									</button>
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+
+			<!-- Pagination Footer -->
+			<div class="px-8 py-6 bg-slate-800/30 border-t border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
+				<div class="text-sm text-slate-500 font-medium">
+					Mostrando <span class="text-slate-200">{offset + 1} - {Math.min(offset + limit, totalProducts)}</span> de <span class="text-slate-200">{totalProducts}</span> productos total
+				</div>
+				<div class="flex items-center gap-2">
+					<a 
+						href={page > 1 ? `?page=${page - 1}` : '#'} 
+						class={`px-5 py-2 rounded-xl border border-slate-700 text-sm font-bold transition-all ${page > 1 ? 'hover:bg-slate-800 text-white shadow-sm' : 'opacity-30 cursor-not-allowed text-slate-600'}`}
+					>
+						&larr; Anterior
+					</a>
+					<div class="flex items-center gap-1">
+						{Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+							const pNum = i + 1;
+							return (
+								<a 
+									href={`?page=${pNum}`}
+									class={`w-11 h-11 flex items-center justify-center rounded-xl border text-sm font-black transition-all ${page === pNum ? 'bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-600/20' : 'border-slate-800 text-slate-500 hover:bg-slate-800 hover:text-slate-300'}`}
+								>
+									{pNum}
+								</a>
+							)
+						})}
+						{totalPages > 5 && <span class="text-slate-700 font-bold px-2">&middot;&middot;&middot; {totalPages}</span>}
+					</div>
+					<a 
+						href={page < totalPages ? `?page=${page + 1}` : '#'} 
+						class={`px-5 py-2 rounded-xl border border-slate-700 text-sm font-bold transition-all ${page < totalPages ? 'hover:bg-slate-800 text-white shadow-sm' : 'opacity-30 cursor-not-allowed text-slate-600'}`}
+					>
+						Siguiente &rarr;
+					</a>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Loading Overlay -->
+	<div id="loading-overlay" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[100] hidden flex flex-col items-center justify-center text-white">
+		<div class="w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-6"></div>
+		<h2 class="text-2xl font-bold mb-2">Procesando Productos...</h2>
+		<p class="text-slate-400" id="loading-status">Enviando lotes a la IA</p>
+	</div>
+
+	<script>
+		// Type definitions
+		interface PendingIdsResponse {
+			ids: string[];
+			error?: string;
+		}
+
+		// UI Elements
+		const processGlobalBtn = document.getElementById('process-global') as HTMLButtonElement;
+		const processSelectedBtn = document.getElementById('process-selected') as HTMLButtonElement;
+		const clearSelectionBtn = document.getElementById('clear-selection') as HTMLButtonElement;
+		const selectAllCheckbox = document.getElementById('select-all') as HTMLInputElement;
+		const rowCheckboxes = document.querySelectorAll('.row-checkbox') as NodeListOf<HTMLInputElement>;
+		const selectionToolbar = document.getElementById('selection-toolbar') as HTMLElement;
+		const selectionCount = document.getElementById('selection-count') as HTMLElement;
+		const loadingOverlay = document.getElementById('loading-overlay') as HTMLElement;
+		const loadingStatus = document.getElementById('loading-status') as HTMLElement;
+		const singleBtns = document.querySelectorAll('.process-single') as NodeListOf<HTMLButtonElement>;
+
+		let selectedIds: string[] = [];
+
+		// Batching Logic
+		async function processInBatches(ids: string[]) {
+			loadingOverlay.classList.remove('hidden');
+			const batchSize = 50; // Aumentado para mayor velocidad
+			const total = ids.length;
+			const concurrencyLimit = 3; // Procesar 3 lotes en paralelo
+			
+			for (let i = 0; i < ids.length; i += batchSize * concurrencyLimit) {
+				const chunk = ids.slice(i, i + (batchSize * concurrencyLimit));
+				const batches = [];
+				
+				for (let j = 0; j < chunk.length; j += batchSize) {
+					batches.push(chunk.slice(j, j + batchSize));
+				}
+
+				const current = Math.min(i + chunk.length, total);
+				loadingStatus.textContent = `Procesando ${current} de ${total} productos (${Math.round((current/total)*100)}%)...`;
+				
+				try {
+					await Promise.all(batches.map(batch => 
+						fetch('/api/process', {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({ productIds: batch })
+						})
+					));
+				} catch (error) {
+					console.error('Batch error:', error);
+				}
+			}
+			
+			window.location.reload();
+		}
+
+		// Update Toolbar UI
+		function updateSelectionUI() {
+			selectedIds = Array.from(rowCheckboxes)
+				.filter(cb => cb.checked)
+				.map(cb => cb.dataset.id as string);
+
+			selectionCount.textContent = selectedIds.length.toString();
+
+			if (selectedIds.length > 0) {
+				selectionToolbar.classList.remove('translate-y-32', 'opacity-0', 'pointer-events-none');
+			} else {
+				selectionToolbar.classList.add('translate-y-32', 'opacity-0', 'pointer-events-none');
+				selectAllCheckbox.checked = false;
+			}
+		}
+
+		// Event Listeners
+		selectAllCheckbox.addEventListener('change', () => {
+			rowCheckboxes.forEach(cb => cb.checked = selectAllCheckbox.checked);
+			updateSelectionUI();
+		});
+
+		rowCheckboxes.forEach(cb => {
+			cb.addEventListener('change', updateSelectionUI);
+		});
+
+		clearSelectionBtn.addEventListener('click', () => {
+			rowCheckboxes.forEach(cb => cb.checked = false);
+			updateSelectionUI();
+		});
+
+		processSelectedBtn.addEventListener('click', () => {
+			if (selectedIds.length === 0) return;
+			if (confirm(`¿Deseas procesar los ${selectedIds.length} productos seleccionados?`)) {
+				processInBatches(selectedIds);
+			}
+		});
+
+		processGlobalBtn.addEventListener('click', async () => {
+			if (confirm('Atención: Esto procesará TODOS los productos pendientes en la base de datos. ¿Deseas continuar?')) {
+				loadingOverlay.classList.remove('hidden');
+				loadingStatus.textContent = 'Buscando productos pendientes...';
+				
+				try {
+					const res = await fetch('/api/pending-ids');
+					const data: PendingIdsResponse = await res.json();
+					if (data.ids && data.ids.length > 0) {
+						processInBatches(data.ids);
+					} else {
+						alert('No hay productos pendientes por procesar.');
+						loadingOverlay.classList.add('hidden');
+					}
+				} catch (e) {
+					alert('Error al obtener lista de pendientes.');
+					loadingOverlay.classList.add('hidden');
+				}
+			}
+		});
+
+		singleBtns.forEach(btn => {
+			btn.addEventListener('click', () => {
+				const id = btn.dataset.id;
+				if (id) processInBatches([id]);
+			});
+		});
+	</script>
+</Layout>
